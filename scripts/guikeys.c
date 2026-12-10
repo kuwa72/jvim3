@@ -7,8 +7,10 @@
  * special keys and WM_CHAR for text, which is how the real keyboard reaches
  * the same handlers (see WM_KEYDOWN / WM_CHAR in winjnt.c).  The key spec is
  * the one feedkeys.exe reads, except that <uNNNN> sends one UTF-16 unit, which
- * is what the Unicode window gets from the IME, and <mNNNN> sends the same unit
- * as WM_IME_CHAR, which is the message an IME commit really delivers.
+ * is what the Unicode window gets from the IME, <mNNNN> sends the same unit as
+ * WM_IME_CHAR, and <cNNNN...> completes a real IMM composition holding those
+ * UTF-16 units. The last one uses imehook.dll: an input context belongs to the
+ * editor's process, so it cannot be driven from this one directly.
  *
  * With "-shot <file.bmp>" the window's client area is saved as a bitmap once the
  * keys have gone in and the editor is then left alone. That is the only way to
@@ -21,6 +23,35 @@
 #include "windesk.h"
 
 static HWND	hwnd;
+static DWORD	wanted_pid;
+
+static BOOL CALLBACK own_window(HWND win, LPARAM lp)
+{
+	WCHAR	cls[32];
+	DWORD	pid;
+
+	(void)lp;
+	GetWindowThreadProcessId(win, &pid);
+	if (pid == wanted_pid && GetClassNameW(win, cls, sizeof(cls) / sizeof(cls[0]))
+			&& lstrcmpW(cls, L"JVim") == 0)
+	{
+		hwnd = win;
+		return FALSE;
+	}
+	return TRUE;
+}
+
+#define MSG_IME_INIT	(WM_APP + 730)
+#define MSG_IME_COMMIT	(WM_APP + 731)
+#define MAX_COMMITS		16
+#define MAX_COMMIT_UNITS	32
+
+static WCHAR	ime_text[MAX_COMMITS][MAX_COMMIT_UNITS];
+static int		ime_len[MAX_COMMITS];
+static int		ime_count;
+static HHOOK	ime_hook;
+static char		ime_file[MAX_PATH];
+static DWORD	ime_pid;
 
 static void spec_key(WORD vk)
 {
@@ -34,6 +65,110 @@ static void text_key(unsigned char c)
 {
 	PostMessageW(hwnd, WM_CHAR, c, 1);
 	Sleep(15);
+}
+
+static int hexval(int c)
+{
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
+}
+
+/*
+ * The composition strings for the hook, in the file it reads in the editor's
+ * process. Entries are append-only, so an index posted once stays valid when
+ * a later one is added.
+ */
+static int write_ime_file(void)
+{
+	FILE	*fp;
+	DWORD	count = (DWORD)ime_count;
+	int		i;
+	DWORD	len;
+
+	if (ime_file[0] == '\0')
+	{
+		if (GetTempPathA(sizeof(ime_file), ime_file) == 0)
+			return FALSE;
+		sprintf(ime_file + strlen(ime_file), "jvim-imehook-%lu.bin",
+										(unsigned long)ime_pid);
+	}
+	if ((fp = fopen(ime_file, "wb")) == NULL)
+		return FALSE;
+	fwrite(&count, sizeof(count), 1, fp);
+	for (i = 0; i < ime_count; i++)
+	{
+		len = (DWORD)ime_len[i];
+		fwrite(&len, sizeof(len), 1, fp);
+		fwrite(ime_text[i], sizeof(WCHAR), len, fp);
+	}
+	fclose(fp);
+	return TRUE;
+}
+
+/*
+ * Put imehook.dll into the editor's thread. The first message is only there
+ * to make the hook run; the hook subclasses the window when it sees it.
+ */
+static int install_ime_hook(void)
+{
+	char		path[MAX_PATH], *slash;
+	HMODULE		dll;
+	HOOKPROC	proc;
+	DWORD		tid;
+
+	if (ime_hook != NULL)
+		return TRUE;
+	if (GetModuleFileNameA(NULL, path, sizeof(path)) == 0
+			|| (slash = strrchr(path, '\\')) == NULL)
+		return FALSE;
+	strcpy(slash + 1, "imehook.dll");
+	if ((dll = LoadLibraryA(path)) == NULL)
+		return FALSE;
+	if ((proc = (HOOKPROC)GetProcAddress(dll, "hp")) == NULL)
+		return FALSE;
+	tid = GetWindowThreadProcessId(hwnd, &ime_pid);
+	if ((ime_hook = SetWindowsHookExA(WH_CALLWNDPROC, proc, dll, tid)) == NULL)
+		return FALSE;
+	SendMessageW(hwnd, MSG_IME_INIT, 0, 0);
+	return TRUE;
+}
+
+static void remove_ime_hook(void)
+{
+	if (ime_hook != NULL)
+		UnhookWindowsHookEx(ime_hook);
+	if (ime_file[0] != '\0')
+		DeleteFileA(ime_file);
+}
+
+static int ime_commit(const char *hex)
+{
+	int		i, len = strlen(hex) / 4, hi;
+	int		idx;
+
+	if (strlen(hex) % 4 != 0 || len == 0 || len > MAX_COMMIT_UNITS
+									|| ime_count >= MAX_COMMITS)
+		return -1;
+	idx = ime_count;
+	for (i = 0; i < len * 4; i++)
+		if (hexval(hex[i]) < 0)
+			return -1;
+	for (i = 0; i < len; i++)
+	{
+		hi = (hexval(hex[i * 4]) << 12) | (hexval(hex[i * 4 + 1]) << 8)
+				| (hexval(hex[i * 4 + 2]) << 4) | hexval(hex[i * 4 + 3]);
+		ime_text[idx][i] = (WCHAR)hi;
+	}
+	ime_len[idx] = len;
+	ime_count++;
+	GetWindowThreadProcessId(hwnd, &ime_pid);
+	if (!write_ime_file() || !install_ime_hook())
+		return -1;
+	SendMessageW(hwnd, MSG_IME_COMMIT, 0, idx);
+	Sleep(15);
+	return idx;
 }
 
 /*
@@ -189,9 +324,13 @@ int main(int argc, char **argv)
 		fprintf(stderr, "cannot start %s: %lu\n", cmd, GetLastError());
 		return 2;
 	}
+	/* Several test editors can be alive after a killed run; take only ours. */
+	wanted_pid = pi.dwProcessId;
 	for (i = 0; i < 200; i++)		/* up to 10s for the window */
 	{
-		if ((hwnd = FindWindowW(L"JVim", NULL)) != NULL)
+		hwnd = NULL;
+		EnumWindows(own_window, 0);
+		if (hwnd != NULL)
 			break;
 		Sleep(50);
 	}
@@ -233,7 +372,7 @@ int main(int argc, char **argv)
 			if (e != NULL)
 			{
 				size_t	l = e - spec - 1;
-				char	nm[16];
+				char	nm[160];
 
 				if (l < sizeof(nm))
 				{
@@ -262,6 +401,15 @@ int main(int argc, char **argv)
 						PostMessageW(hwnd, WM_IME_CHAR,
 									(WPARAM)strtol(nm + 1, NULL, 16), 1);
 					}
+					else if (nm[0] == 'c')
+					{	/* a real IMM composition commit, as UTF-16 units */
+						if (ime_commit(nm + 1) < 0)
+						{
+							fprintf(stderr, "cannot commit <%s>\n", nm);
+							remove_ime_hook();
+							return 2;
+						}
+					}
 					else if (!strcmp(nm, "CR")) text_key('\r');
 					else if (!strcmp(nm, "ESC")) spec_key(VK_ESCAPE);
 					else { fprintf(stderr, "unknown key <%s>\n", nm); return 2; }
@@ -288,5 +436,6 @@ int main(int argc, char **argv)
 		TerminateProcess(pi.hProcess, 1);
 		code = 99;
 	}
+	remove_ime_hook();
 	return (int)code;
 }

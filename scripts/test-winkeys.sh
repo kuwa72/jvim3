@@ -84,6 +84,12 @@ for src in feedkeys guikeys; do
 		exit 2
 	}
 done
+"$CC_WIN" -O2 -shared -Wl,--add-stdcall-alias -o "$work/imehook.dll" \
+	"$root/scripts/imehook.c" -limm32 2>"$work/cc-imehook.err" || {
+	echo "cannot build $root/scripts/imehook.c:" >&2
+	cat "$work/cc-imehook.err" >&2
+	exit 2
+}
 cp "$con" "$work/jvim32.exe"
 cp "$gui" "$work/jvim32w.exe"
 
@@ -359,6 +365,14 @@ run gui "kanji committed after ascii" 'ia<e5316><e3057><e3066><ESC>' '\n' 'a\xe5
 # left insert mode and the character was lost. <e1b> is the character the
 # escape keydown translates to, posted in the same burst as the commit.
 run gui "ime commit then escape" 'i<m3042><e1b>' '\n' '\xe3\x81\x82\n'
+# A composition carries its whole committed string as GCS_RESULTSTR. Depending
+# on the legacy WM_IME_CHARs DefWindowProc synthesises from it can lose the string
+# when a fast continuous input path does not produce them; imehook completes a
+# real composition in the editor's own input context while swallowing those
+# legacy characters, so only reading the composition result itself can pass.
+# The first string ends in U+1F600, whose surrogate pair must commit as one
+# character rather than two stray halves.
+run gui "ime composition commits continuous input" 'i<c7F6E30443066D83DDE00>x<c304230443046><ESC>' 'X\n' '\xe7\xbd\xae\xe3\x81\x84\xe3\x81\xa6\xf0\x9f\x98\x80x\xe3\x81\x82\xe3\x81\x84\xe3\x81\x86X\n'
 # a Unicode WM_CHAR is checked against the control codes by its low byte, so a
 # committed character whose low byte is Ctrl-@ (0x00) or Ctrl-^ (0x1e) is
 # swallowed as "already processed on WM_KEYDOWN" (issue #125): U+3000, the

@@ -59,6 +59,7 @@ typedef	BOOL	(WINAPI *ISetCompositionWindow)(HIMC, LPCOMPOSITIONFORM);
 typedef	BOOL	(WINAPI *IReleaseContext)(HWND, HIMC);
 typedef BOOL	(WINAPI *IGetOpenStatus)(HIMC);
 typedef BOOL	(WINAPI *ISetOpenStatus)(HIMC, BOOL);
+typedef LONG	(WINAPI *IGetCompositionStringW)(HIMC, DWORD, LPVOID, DWORD);
 
 static SIMEME					pSendIMEMessageEx		= NULL;
 static WINNLSGES				pWINNLSGetEnableStatus	= NULL;
@@ -71,6 +72,7 @@ static ISetCompositionWindow	pISetCompositionWindow	= NULL;
 static IReleaseContext			pIReleaseContext		= NULL;
 static IGetOpenStatus			pIGetOpenStatus			= NULL;
 static ISetOpenStatus			pISetOpenStatus			= NULL;
+static IGetCompositionStringW	pIGetCompositionStringW	= NULL;
 static HANDLE					hILibrary				= NULL;
 
 #define VIM_GUI
@@ -123,6 +125,8 @@ fep_init(void)
 				GetProcAddress(hILibrary, "ImmSetCompositionWindow");
 		pIReleaseContext = (IReleaseContext)
 				GetProcAddress(hILibrary, "ImmReleaseContext");
+		pIGetCompositionStringW = (IGetCompositionStringW)
+				GetProcAddress(hILibrary, "ImmGetCompositionStringW");
 		if (pIGetDefaultIMEWnd == NULL || pIGetOpenStatus == NULL
 				|| pISetOpenStatus == NULL || pIGetContext == NULL
 				|| pISetCompositionWindow == NULL || pIReleaseContext == NULL)
@@ -283,6 +287,26 @@ fep_get_mode(void)
 		return((*pSendIMEMessageEx)(console, imeParam));
 	}
 	return(0);
+}
+
+/*
+ * Read the committed composition string. buf and size are passed straight to
+ * ImmGetCompositionStringW(), so the first call may ask for the byte length
+ * with NULL and zero.
+ */
+long
+fep_win_result(HWND hWnd, WCHAR *buf, DWORD size)
+{
+	HIMC	hImc;
+	LONG	ret;
+
+	if (pIGetCompositionStringW == NULL)
+		return(0);
+	if ((hImc = (*pIGetContext)(hWnd)) == NULL)
+		return(0);
+	ret = (*pIGetCompositionStringW)(hImc, GCS_RESULTSTR, buf, size);
+	(*pIReleaseContext)(hWnd, hImc);
+	return(ret);
 }
 
 /*

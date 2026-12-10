@@ -39,6 +39,7 @@ void	fep_force_off __PARMS((void));
 int		fep_get_mode __PARMS((void));
 
 #ifdef NT
+long	fep_win_result __PARMS((HWND, WCHAR *, DWORD));
 void	fep_win_sync __PARMS((HWND));
 void	fep_win_font __PARMS((HWND, LOGFONT	*));
 #endif
