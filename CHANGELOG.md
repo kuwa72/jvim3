@@ -10,6 +10,26 @@ repository and would drift within three releases.
 
 ## Unreleased
 
+### Fixed
+
+- **Continuous IME input could lose a whole committed string.** The GUI relied
+  on the legacy `WM_IME_CHAR` messages that `DefWindowProc` synthesises from a
+  composition, and a fast continuous input path can reach the next composition
+  without producing them. The committed string is now read directly from
+  `WM_IME_COMPOSITION` with `ImmGetCompositionStringW(GCS_RESULTSTR)`, as the
+  current Windows Vim and Emacs implementations do; the legacy message remains
+  only as a fallback.
+
+### 日本語
+
+- **IME の連続入力で確定した文字列全体が消えることがありました。** GUI 版は
+  composition から `DefWindowProc` が生成する legacy な `WM_IME_CHAR` に
+  依存していましたが、速い連続入力では次の composition へ進むまでにそれが
+  生成されない経路がありました。現在の Windows 版 Vim や Emacs と同じく、
+  `WM_IME_COMPOSITION` から `ImmGetCompositionStringW(GCS_RESULTSTR)` で
+  確定文字列を直接読むようにしました。legacy メッセージは取得できない場合の
+  フォールバックとして残しています。
+
 ## 1.3.1 — 2026-11-23
 
 ### Fixed

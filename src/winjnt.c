@@ -149,6 +149,7 @@ static int				c_size					= sizeof(keybuf);
 static int				c_end					= 0;
 static int				c_next					= 0;
 static int				c_ind					= 0;
+static BOOL				keybuf_chk(int area);
 static int				w_p_tw;
 static int				w_p_wm;
 static int				w_p_ai;
@@ -1425,6 +1426,35 @@ push_wchar(void)
 
 	for (i = 0; i < wc_len; i++)
 		cbuf[c_end++] = wc_bytes[i];
+}
+
+/*
+ * Append a UTF-16 string to the key buffer as UTF-8. Reserve room for the
+ * worst case first so a commit cannot be half written when the buffer cannot
+ * grow. Three bytes a UTF-16 unit covers every BMP character, and a surrogate
+ * pair is four bytes for two units.
+ */
+	static int
+push_utf16(WCHAR *text, int len)
+{
+	int		i;
+	int		cp;
+
+	if (!keybuf_chk(len * 3 + 1))
+		return FALSE;
+	for (i = 0; i < len; i++)
+	{
+		cp = text[i];
+		if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < len
+					&& text[i + 1] >= 0xdc00 && text[i + 1] <= 0xdfff)
+		{
+			cp = 0x10000 + ((cp - 0xd800) << 10) + (text[i + 1] - 0xdc00);
+			i++;
+		}
+		wc_len = utf_encode(cp, wc_bytes);
+		push_wchar();
+	}
+	return TRUE;
 }
 
 /*
@@ -2706,12 +2736,43 @@ WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 			lpCurrCurs = IDC_ARROW;
 		}
 		break;
+	case WM_IME_COMPOSITION:
+#ifdef FEPCTRL
+		if ((lParam & GCS_RESULTSTR) != 0)
+		{
+			LONG	bytes;
+			LONG	got;
+			WCHAR	*result;
+
+			/*
+			 * Read the committed string itself. DefWindowProc turns the
+			 * composition into one legacy WM_IME_CHAR at a time, and a fast
+			 * continuous input path can lose those characters before they
+			 * reach us.
+			 */
+			bytes = fep_win_result(hWnd, NULL, 0);
+			if (bytes > 0
+					&& (result = (WCHAR *)alloc(bytes + sizeof(WCHAR))) != NULL)
+			{
+				got = fep_win_result(hWnd, result, bytes);
+				if (got == bytes
+						&& push_utf16(result, got / sizeof(WCHAR)))
+				{
+					free(result);
+					return(0);
+				}
+				free(result);
+			}
+		}
+#endif
+		break;
 	case WM_IME_CHAR:
 		/*
 		 * Hand the committed character to WM_CHAR now. Letting
 		 * DefWindowProc post it would put it behind keys the user typed
 		 * after committing, so it could be handled after they had left
-		 * insert mode.
+		 * insert mode. This is only a fallback for an IME whose commit does
+		 * not arrive as a readable composition result.
 		 */
 		SendMessageW(hWnd, WM_CHAR, wParam, lParam);
 		return(0);
