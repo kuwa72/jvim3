@@ -195,12 +195,15 @@ jobs:
       - uses: actions/checkout@v5
       # Only the C cross compilers. The mingw-w64 metapackage drags in both
       # architectures, g++ and gfortran, and installing it took over half an
-      # hour on the runner before it was cancelled.
+      # hour on the runner before it was cancelled. The runner's first apt
+      # mirror can trickle these 120 MB of downloads until the step times out,
+      # so use the normal Ubuntu mirrors instead.
       - name: Install mingw-w64
         timeout-minutes: 10
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
+          sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
           sudo apt-get -o DPkg::Lock::Timeout=300 update
           sudo apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
             gcc-mingw-w64-i686-win32 binutils-mingw-w64-i686 \
