@@ -266,8 +266,10 @@ jobs:
           cd release
           for z in *.zip; do
             case $z in
-            *win32*) unzip -q -o "$z" -d win32 ;;
-            *win64*) unzip -q -o "$z" -d win64 ;;
+            # Windows' bsdtar reads zip files; Git for Windows no longer
+            # ships unzip on the current runner image.
+            *win32*) /c/Windows/System32/tar.exe -xf "$z" -C win32 ;;
+            *win64*) /c/Windows/System32/tar.exe -xf "$z" -C win64 ;;
             esac
           done
           find . -name 'jvim*.exe' | sort
