@@ -264,6 +264,7 @@ jobs:
       - name: Unpack both packages
         run: |
           cd release
+          mkdir -p win32 win64
           for z in *.zip; do
             case $z in
             # Windows' bsdtar reads zip files; Git for Windows no longer
