@@ -10,6 +10,8 @@ repository and would drift within three releases.
 
 ## Unreleased
 
+## 1.3.2 — 2026-12-23
+
 ### Fixed
 
 - **Continuous IME input could lose a whole committed string.** The GUI relied
