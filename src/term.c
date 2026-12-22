@@ -806,7 +806,16 @@ retry:
 	{
 		int newlen;
 
-		memmove(buf, round, len = strlen(round));
+		len = strlen(round);
+		/* GetChars() reserves a byte for a two-byte key code, so a caller
+		 * passing a tiny maxlen (e.g. ESC peek with maxlen == 2) cannot fit
+		 * the rest of the split character; leave it in round[] for next time. */
+		if (maxlen <= len + 1)
+		{
+			*buf = NUL;
+			return 0;
+		}
+		memmove(buf, round, len);
 		newlen = GetChars(buf + len, maxlen - len, (int)p_tm);
 		len += newlen;
 		if (newlen == 0)

@@ -373,6 +373,15 @@ run gui "ime commit then escape" 'i<m3042><e1b>' '\n' '\xe3\x81\x82\n'
 # The first string ends in U+1F600, whose surrogate pair must commit as one
 # character rather than two stray halves.
 run gui "ime composition commits continuous input" 'i<c7F6E30443066D83DDE00>x<c304230443046><ESC>' 'X\n' '\xe7\xbd\xae\xe3\x81\x84\xe3\x81\xa6\xf0\x9f\x98\x80x\xe3\x81\x82\xe3\x81\x84\xe3\x81\x86X\n'
+# TranslateMessage() posts WM_CHAR for a WM_KEYDOWN to the back of the queue,
+# whereas a following WM_IME_COMPOSITION runs synchronously. When both are in
+# the queue together (for instance while redraw or swap sync briefly stalls the
+# main loop on a larger buffer), the commit used to overtake the preceding key:
+# BS deleted the newly committed character, 'o' arrived after the commit was
+# swallowed in normal mode, and CR landed behind the committed string.
+run gui "backspace stays ahead of ime commit" 'iXYZ<k08><p304230443046><ESC>' '\n' 'XY\xe3\x81\x82\xe3\x81\x84\xe3\x81\x86\n'
+run gui "open line stays ahead of ime commit" '<k4F><p65E5672C8A9E><ESC>' 'X\n' 'X\n\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n'
+run gui "enter stays ahead of ime commit" 'iX<k0D><p65E5672C8A9E><ESC>' '\n' 'X\n\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n'
 # a Unicode WM_CHAR is checked against the control codes by its low byte, so a
 # committed character whose low byte is Ctrl-@ (0x00) or Ctrl-^ (0x1e) is
 # swallowed as "already processed on WM_KEYDOWN" (issue #125): U+3000, the

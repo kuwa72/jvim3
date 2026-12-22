@@ -19,6 +19,13 @@ repository and would drift within three releases.
   `WM_IME_COMPOSITION` with `ImmGetCompositionStringW(GCS_RESULTSTR)`, as the
   current Windows Vim and Emacs implementations do; the legacy message remains
   only as a fallback.
+- **A key typed immediately before an IME commit could be handled after it.**
+  `TranslateMessage()` posts the key's `WM_CHAR` at the back of the message
+  queue, while the commit's `WM_IME_COMPOSITION` runs synchronously, so the
+  commit could overtake Backspace, Enter, or the `o` that had in fact come
+  first. The GUI now dispatches the translated character before the queued
+  commit. A split multi-byte character whose remaining bytes did not fit in
+  the small escape-peeking read no longer stalls the input loop either.
 
 ### 日本語
 
@@ -29,6 +36,13 @@ repository and would drift within three releases.
   `WM_IME_COMPOSITION` から `ImmGetCompositionStringW(GCS_RESULTSTR)` で
   確定文字列を直接読むようにしました。legacy メッセージは取得できない場合の
   フォールバックとして残しています。
+- **IME 確定の直前に打ったキーが確定文字列より後に処理されることがありました。**
+  `TranslateMessage()` はキーの `WM_CHAR` をキューの末尾へ置くのに対し、
+  確定の `WM_IME_COMPOSITION` は同期的に実行されるため、先に打った Backspace、
+  Enter、`o` を確定文字列が追い越すことがありました。GUI 版は変換された文字を
+  キューにある確定文字列より先に処理するようにしました。また、分割された
+  マルチバイト文字の残りバイトが ESC 読み置きの小さなバッファに入らないときに
+  入力ループが止まる問題も修正しました。
 
 ## 1.3.1 — 2026-11-23
 

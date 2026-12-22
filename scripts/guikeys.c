@@ -143,7 +143,7 @@ static void remove_ime_hook(void)
 		DeleteFileA(ime_file);
 }
 
-static int ime_commit(const char *hex)
+static int add_ime_commit(const char *hex)
 {
 	int		i, len = strlen(hex) / 4, hi;
 	int		idx;
@@ -163,6 +163,15 @@ static int ime_commit(const char *hex)
 	}
 	ime_len[idx] = len;
 	ime_count++;
+	return idx;
+}
+
+static int ime_commit(const char *hex)
+{
+	int		idx = add_ime_commit(hex);
+
+	if (idx < 0)
+		return -1;
 	GetWindowThreadProcessId(hwnd, &ime_pid);
 	if (!write_ime_file() || !install_ime_hook())
 		return -1;
@@ -362,6 +371,42 @@ int main(int argc, char **argv)
 	wait_idle(pi.hProcess);
 	spec_key(VK_ESCAPE);
 	wait_idle(pi.hProcess);
+	/* Preload <p...> commits before the loop so PostMessageW(MSG_IME_COMMIT)
+	 * runs with no file I/O between it and a preceding <kXX> WM_KEYDOWN. */
+	{
+		const char *s = specbuf;
+		int preloaded = 0;
+		while ((s = strstr(s, "<p")) != NULL)
+		{
+			const char *e = strchr(s, '>');
+			if (e != NULL && (size_t)(e - s - 2) < 160)
+			{
+				char hex[160];
+				size_t l = (size_t)(e - s - 2);
+				memcpy(hex, s + 2, l);
+				hex[l] = '\0';
+				if (add_ime_commit(hex) < 0)
+				{
+					fprintf(stderr, "cannot preload <p%s>\n", hex);
+					TerminateProcess(pi.hProcess, 1);
+					return 2;
+				}
+				preloaded++;
+			}
+			s = (e != NULL) ? e + 1 : s + 2;
+		}
+		if (preloaded > 0)
+		{
+			GetWindowThreadProcessId(hwnd, &ime_pid);
+			if (!write_ime_file() || !install_ime_hook())
+			{
+				fprintf(stderr, "cannot install ime hook\n");
+				TerminateProcess(pi.hProcess, 1);
+				return 2;
+			}
+		}
+	}
+	int p_index = 0;
 
 	spec = specbuf;
 	while (*spec)
@@ -409,6 +454,18 @@ int main(int argc, char **argv)
 							remove_ime_hook();
 							return 2;
 						}
+					}
+					else if (nm[0] == 'p')
+					{	/* preloaded IMM commit posted back-to-back with no I/O */
+						PostMessageW(hwnd, MSG_IME_COMMIT, 0, p_index++);
+					}
+					else if (nm[0] == 'k')
+					{	/* WM_KEYDOWN/WM_KEYUP by virtual-key hex, no sleep */
+						WORD	vk = (WORD)strtol(nm + 1, NULL, 16);
+						UINT	scan = MapVirtualKey(vk, 0);
+
+						PostMessageW(hwnd, WM_KEYDOWN, vk, (LPARAM)((scan << 16) | 1));
+						PostMessageW(hwnd, WM_KEYUP, vk, (LPARAM)((scan << 16) | 0xC0000001));
 					}
 					else if (!strcmp(nm, "CR")) text_key('\r');
 					else if (!strcmp(nm, "ESC")) spec_key(VK_ESCAPE);

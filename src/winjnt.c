@@ -2759,7 +2759,10 @@ WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 						&& push_utf16(result, got / sizeof(WCHAR)))
 				{
 					free(result);
-					return(0);
+					lParam &= ~GCS_RESULTSTR;
+					if (lParam == 0)
+						return(0);
+					break;
 				}
 				free(result);
 			}
@@ -6178,6 +6181,31 @@ mch_write(char_u *s, int len)
 #define iskeypad(x)    (KEYPADLO <= (x) && (x) <= KEYPADHI)
 
 /*
+ * Dispatch one GUI message. TranslateMessage() turns a WM_KEYDOWN into a
+ * WM_CHAR posted at the back of the queue, while a following
+ * WM_IME_COMPOSITION runs synchronously. Flush any WM_CHAR/WM_DEADCHAR just
+ * generated for a non-IME keydown immediately so a queued IME commit cannot
+ * overtake a preceding key such as BackSpace, Enter, or 'o'.
+ */
+	static void
+dispatch_gui_msg(MSG *msg)
+{
+	if (!TranslateAcceleratorW(hVimWnd, hAcc, msg))
+	{
+		TranslateMessage(msg);
+		DispatchMessageW(msg);
+		if (msg->message == WM_KEYDOWN && msg->wParam != VK_PROCESSKEY)
+		{
+			MSG		cmsg;
+
+			while (PeekMessageW(&cmsg, msg->hwnd, WM_CHAR, WM_DEADCHAR,
+								PM_REMOVE))
+				DispatchMessageW(&cmsg);
+		}
+	}
+}
+
+/*
  * Wait until console input is available
  */
 
@@ -6234,15 +6262,12 @@ WaitForChar(int msec)
 			 * IME commit arrives as and handle a key typed after the commit
 			 * first -- ESC then left insert mode before the committed
 			 * character was put down, and the character was lost.
+			 * dispatch_gui_msg() repairs the one inversion TranslateMessage()
+			 * makes itself: a keydown's WM_CHAR is posted behind an IME
+			 * commit that the keydown preceded.
 			 */
 			if (GetMessageW(&msg, NULL, 0, 0))
-			{
-				if (!TranslateAcceleratorW(hVimWnd, hAcc, &msg))
-				{
-					TranslateMessage(&msg);
-					DispatchMessageW(&msg);
-				}
-			}
+				dispatch_gui_msg(&msg);
 		}
 		if (settime)
 			KillTimer(hVimWnd, KEY_TIME);
@@ -9137,13 +9162,7 @@ breakcheck(void)
 		MSG				msg;
 
 		while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE) == TRUE)
-		{
-			if (!TranslateAcceleratorW(hVimWnd, hAcc, &msg))
-			{
-				TranslateMessage(&msg);
-				DispatchMessageW(&msg);
-			}
-		}
+			dispatch_gui_msg(&msg);
 	}
 	if (ctrlc_pressed)
 	{
